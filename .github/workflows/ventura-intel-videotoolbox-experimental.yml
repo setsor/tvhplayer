@@ -1,9 +1,9 @@
-name: TVHplayer 4.7.6 - Ventura Intel VideoToolbox P4-RC1
+name: TVHplayer 4.7.6 - Ventura Intel P4-RC1 + MPV M1-RC1
 
 on:
   push:
     branches:
-      - experiment/ventura-intel-videotoolbox-recovery
+      - experiment/ventura-intel-mpv-m1-rc1
   workflow_dispatch:
 
 permissions:
@@ -112,6 +112,13 @@ jobs:
           ref: b0841e8c4d156b8403dc1876c4cbd9011eb583f3
           path: _vendor/mpv-0.42.0
           persist-credentials: false
+
+      - name: Apply isolated MPV M1-RC1 experiment
+        run: |
+          set -euo pipefail
+          python macos/apply-mpv-m1-rc1.py "$GITHUB_WORKSPACE/_vendor/mpv-0.42.0"
+          git -C "$GITHUB_WORKSPACE/_vendor/mpv-0.42.0" diff --check
+          git -C "$GITHUB_WORKSPACE/_vendor/mpv-0.42.0" diff -- video/decode/vd_lavc.c | tee "$RUNNER_TEMP/ventura-results/mpv-m1-rc1.diff"
 
       - name: Build embedded MPV 0.42 for Ventura
         env:
@@ -449,6 +456,8 @@ jobs:
             grep -q 'VT_P4_RC1: controlled H264 recovery' "$RUNNER_TEMP/ventura-results/packaged-avcodec-strings.txt"
           done
           test -f "$RUNNER_TEMP/ventura-results/packaged-avcodec-strings.txt"
+          strings "$APP/Contents/Frameworks/libmpv.2.dylib" > "$RUNNER_TEMP/ventura-results/packaged-mpv-strings.txt"
+          grep -q 'MPV_M1_RC1: skipping H264 VideoToolbox first-packet probe' "$RUNNER_TEMP/ventura-results/packaged-mpv-strings.txt"
 
       - name: Package and verify Ventura DMG
         env:
@@ -473,18 +482,18 @@ jobs:
           fi
           # The installed app and executable are simply TVHplayer.
           # Only the downloadable DMG carries version and target architecture.
-          mv macos/dist/TVHplayer.dmg macos/dist/TVHplayer-4.7.6-macOS13-Intel-VT-P4-RC1.dmg
-          (cd macos/dist && shasum -a 256 "TVHplayer-4.7.6-macOS13-Intel-VT-P4-RC1.dmg" > "TVHplayer-4.7.6-macOS13-Intel-VT-P4-RC1.dmg.sha256")
-          ls -lh macos/dist/TVHplayer-4.7.6-macOS13-Intel-VT-P4-RC1.dmg
-          (cd macos/dist && shasum -a 256 -c "TVHplayer-4.7.6-macOS13-Intel-VT-P4-RC1.dmg.sha256")
+          mv macos/dist/TVHplayer.dmg macos/dist/TVHplayer-4.7.6-macOS13-Intel-VT-P4-RC1-MPV-M1-RC1.dmg
+          (cd macos/dist && shasum -a 256 "TVHplayer-4.7.6-macOS13-Intel-VT-P4-RC1-MPV-M1-RC1.dmg" > "TVHplayer-4.7.6-macOS13-Intel-VT-P4-RC1-MPV-M1-RC1.dmg.sha256")
+          ls -lh macos/dist/TVHplayer-4.7.6-macOS13-Intel-VT-P4-RC1-MPV-M1-RC1.dmg
+          (cd macos/dist && shasum -a 256 -c "TVHplayer-4.7.6-macOS13-Intel-VT-P4-RC1-MPV-M1-RC1.dmg.sha256")
 
       - name: Upload validated Ventura Intel DMG
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: TVHplayer-4.7.6-macOS13-Intel-VT-P4-RC1-DMG
+          name: TVHplayer-4.7.6-macOS13-Intel-VT-P4-RC1-MPV-M1-RC1-DMG
           path: |
-            macos/dist/TVHplayer-4.7.6-macOS13-Intel-VT-P4-RC1.dmg
-            macos/dist/TVHplayer-4.7.6-macOS13-Intel-VT-P4-RC1.dmg.sha256
+            macos/dist/TVHplayer-4.7.6-macOS13-Intel-VT-P4-RC1-MPV-M1-RC1.dmg
+            macos/dist/TVHplayer-4.7.6-macOS13-Intel-VT-P4-RC1-MPV-M1-RC1.dmg.sha256
           if-no-files-found: error
           retention-days: 14
 
@@ -492,7 +501,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: ventura-intel-vt-p4-rc1-test-reports
+          name: ventura-intel-vt-p4-rc1-mpv-m1-rc1-test-reports
           path: |
             ${{ runner.temp }}/ventura-results/
             ${{ runner.temp }}/ventura-macho-audit.tsv
