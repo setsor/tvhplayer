@@ -1312,3 +1312,28 @@ def test_closed_synthetic_htsp_fixture_releases_its_channels(monkeypatch, tmp_pa
     # Keep the deleted model and original snapshot alive, without gc.collect().
     assert all(reference() is None for reference in samples)
     assert not snapshot and not model._channels and not backend._channels
+
+
+def test_stream_address_request_overlaps_previous_stream_stop(monkeypatch, tmp_path):
+    # A slow synchronous stop must not delay dispatching the URL request.
+    import threading
+    app, ui, window, backend, channel, played = _remote_window(monkeypatch, tmp_path)
+    entered = threading.Event()
+    stop_calls = []
+    original_stop = window.player.stop
+    def stream_url(channel, profile=None):
+        entered.set()
+        return 'http://tv.example/stream/news?ticket=t'
+    def stop():
+        stop_calls.append(entered.wait(1.0))
+        return original_stop()
+    backend.stream_url = stream_url
+    window.player.stop = stop
+    try:
+        window.play_channel_by_data(channel)
+        assert stop_calls == [True]
+        _wait_until(app, lambda: bool(played), 'the new channel starting')
+        assert played == ['http://tv.example/stream/news?ticket=t']
+    finally:
+        window.player.stop = original_stop
+        _close(app, window)

@@ -67,6 +67,8 @@ class MpvPlayer(Player):
         self._live_clock = None
         self._timeshift_active = False
         self._timeshift_store = (None, 0)
+        self._applied_cache_options = {}
+        self._switch_trace = None
         self._disk_limit = 0
         self._stream_serial = 0
         self._buffer_recorder = None
@@ -115,9 +117,28 @@ class MpvPlayer(Player):
             self._mpv, 'opengl', opengl_init_params={'get_proc_address': self._proc_address}, **params
         )
 
+    def set_switch_trace(self, trace):
+        # The window hands over the current transaction just before play().
+        self._switch_trace = trace
+
+    def _trace_switch(self, stage):
+        trace = self._switch_trace
+        if trace is not None:
+            trace.mark(stage)
+
     def _on_event(self, event):
         mpv = self._mpv_module
         kind = event.event_id.value
+        if self._waiting_for_picture:
+            for name, stage in (
+                ('START_FILE', 'mpv_start_file'),
+                ('FILE_LOADED', 'mpv_file_loaded'),
+                ('VIDEO_RECONFIG', 'mpv_video_reconfig'),
+                ('PLAYBACK_RESTART', 'mpv_playback_restart'),
+            ):
+                if kind == getattr(mpv.MpvEventID, name, None):
+                    self._trace_switch(stage)
+                    break
         if kind == mpv.MpvEventID.PLAYBACK_RESTART:
             if self._waiting_for_picture:
                 self._waiting_for_picture = False
@@ -149,9 +170,11 @@ class MpvPlayer(Player):
     def play(self, url: str):
         if self._shutting_down:
             return
+        self._trace_switch('engine_begin')
         self._stop_buffer_recording()
         self._stream_serial += 1
         self._configure_timeshift_store()
+        self._trace_switch('cache_configured')
         self._waiting_for_picture = True
         self._mpv['http-proxy'] = stream_proxy(url)
         # mpv keeps pause across files; a new channel always starts playing.
@@ -160,9 +183,12 @@ class MpvPlayer(Player):
         self._live_clock = None
         self._timeshift_active = False
         self._mpv['hwdec'] = self._hardware_decoding
+        self._trace_switch('mpv_loadfile_submit')
         self._mpv.loadfile(url)
+        self._trace_switch('mpv_loadfile_return')
 
     def stop(self):
+        self._switch_trace = None
         self._stop_buffer_recording()
         self._stream_serial += 1
         self._waiting_for_picture = False
@@ -265,7 +291,7 @@ class MpvPlayer(Player):
                 # Disabling writes preserves the existing file and seekable data.
                 # The file is released when this channel closes. Polling allows
                 # up to one poll interval of additional writes.
-                self._mpv['cache-on-disk'] = False
+                self._set_cache_option('cache-on-disk', False)
                 self._disk_limit = 0
         except Exception:
             return self._last_buffered
@@ -391,24 +417,32 @@ class MpvPlayer(Player):
     def set_timeshift_store(self, folder, size_bytes=0):
         self._timeshift_store = (folder, size_bytes)
 
+    def _set_cache_option(self, name, value):
+        # These are persistent mpv options, not per-file options. Reapply a
+        # changed option (including disk writes disabled by the size limit).
+        # Do not cache failed writes, so the next stream can retry.
+        if self._applied_cache_options.get(name) == value:
+            return
+        self._applied_cache_options.pop(name, None)
+        self._mpv[name] = value
+        self._applied_cache_options[name] = value
+
     def _configure_timeshift_store(self):
         folder, size_bytes = self._timeshift_store
         self._disk_limit = 0
         # In disk mode these bound metadata, not media bytes. Keep RAM bounded
         # independently and use file-cache-bytes to stop disk writes.
-        self._mpv['demuxer-max-bytes'] = MEMORY_AHEAD_BYTES
-        self._mpv['demuxer-max-back-bytes'] = MEMORY_BEHIND_BYTES
+        self._set_cache_option('demuxer-max-bytes', MEMORY_AHEAD_BYTES)
+        self._set_cache_option('demuxer-max-back-bytes', MEMORY_BEHIND_BYTES)
         if folder:
             Path(folder).mkdir(parents=True, exist_ok=True)
+            self._set_cache_option('cache', 'yes')
+            self._set_cache_option('demuxer-cache-dir', str(folder))
+            self._set_cache_option('cache-on-disk', True)
             self._disk_limit = max(int(size_bytes), 1)
-            self._mpv['cache'] = 'yes'
-            self._mpv['demuxer-cache-dir'] = str(folder)
-            self._mpv['cache-on-disk'] = True
         else:
-            self._mpv['cache-on-disk'] = False
-            self._mpv['cache'] = 'auto'
-            self._mpv['demuxer-max-bytes'] = MEMORY_AHEAD_BYTES
-            self._mpv['demuxer-max-back-bytes'] = MEMORY_BEHIND_BYTES
+            self._set_cache_option('cache-on-disk', False)
+            self._set_cache_option('cache', 'auto')
 
     def show_message(self, text: str, duration_ms: int = 3000):
         """mpv's on-screen text: drawn into the picture, so it shows in fullscreen too.

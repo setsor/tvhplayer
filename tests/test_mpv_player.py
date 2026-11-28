@@ -35,6 +35,7 @@ class _Mpv:
         self.options = options
         self.callbacks = []
         self.props = {}
+        self.property_writes = []
         self.loaded = []
         self.commands = []
         self.messages = []
@@ -59,6 +60,7 @@ class _Mpv:
             callback(event)
 
     def __setitem__(self, name, value):
+        self.property_writes.append((name, value))
         self.props[name] = value
 
     def loadfile(self, url):
@@ -747,3 +749,51 @@ def test_begin_shutdown_stops_asynchronously_and_rejects_late_playback(engine, m
         pending.set_exception(RuntimeError('decoder already stopped'))
     player.close()
     assert mpv.terminated
+
+
+def test_channel_switch_reuses_persistent_cache_configuration(engine, tmp_path):
+    player, mpv, _ = engine
+    player.play('http://localhost/first')
+    cache_keys = {'demuxer-max-bytes', 'demuxer-max-back-bytes', 'cache', 'cache-on-disk', 'demuxer-cache-dir'}
+    assert len([x for x in mpv.property_writes if x[0] in cache_keys]) == 4
+    mpv.property_writes.clear()
+    player.stop()
+    player.play('http://localhost/second')
+    assert not [x for x in mpv.property_writes if x[0] in cache_keys]
+    player.set_timeshift_store(str(tmp_path), 1000)
+    player.play('http://localhost/disk')
+    assert mpv.props['cache-on-disk'] is True
+    assert mpv.props['cache'] == 'yes'
+    assert player._disk_limit == 1000
+    player.set_timeshift_store(None)
+    player.play('http://localhost/memory')
+    assert mpv.props['cache-on-disk'] is False
+    assert mpv.props['cache'] == 'auto'
+
+
+def test_failed_cache_write_is_retried(engine, monkeypatch):
+    player, mpv, _ = engine
+    original = type(mpv).__setitem__
+    failed = []
+    def write(self, name, value):
+        if name == 'cache-on-disk' and not failed:
+            failed.append(name)
+            raise RuntimeError('temporary failure')
+        original(self, name, value)
+    monkeypatch.setattr(type(mpv), '__setitem__', write)
+    with pytest.raises(RuntimeError, match='temporary failure'):
+        player.play('http://localhost/first')
+    player.play('http://localhost/second')
+    assert mpv.props['cache-on-disk'] is False
+
+
+def test_switch_trace_marks_player_stages(engine):
+    player, mpv, _ = engine
+    stages = []
+    player.set_switch_trace(types.SimpleNamespace(mark=stages.append))
+    player.play('http://localhost/live')
+    mpv.fire(_event(_EventID.PLAYBACK_RESTART))
+    assert stages == ['engine_begin', 'cache_configured', 'mpv_loadfile_submit',
+                      'mpv_loadfile_return', 'mpv_playback_restart']
+    player.stop()
+    assert player._switch_trace is None

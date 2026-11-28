@@ -80,6 +80,7 @@ try:
     from .core.builtin_runtime import create_supervisor, windows_backend_enabled
     from . import cursor_debug
     from . import spinner_debug
+    from .core.channel_switch import ChannelSwitchTrace
     from . import window_frame
     from .file_manager import show_in_file_manager
     from .ui_theme import (
@@ -186,6 +187,7 @@ except ImportError:
     from core.builtin_runtime import create_supervisor, windows_backend_enabled
     import cursor_debug
     import spinner_debug
+    from core.channel_switch import ChannelSwitchTrace
     import window_frame
     from file_manager import show_in_file_manager
     from ui_theme import (
@@ -6728,6 +6730,10 @@ class TVHeadendClient(QMainWindow):
 
     def stop_playback(self):
         """Stop current playback"""
+        trace = getattr(self, '_switch_trace', None)
+        if trace is not None:
+            trace.mark('user_stop')
+        self._switch_trace = None
         print("Debug: Stopping playback")
         self._stream = None
         self._stop_start_watch()
@@ -6912,6 +6918,9 @@ class TVHeadendClient(QMainWindow):
         self._awaiting_playback = False
         self._set_playback_spinner(False)
         self._protect_video_surface(True)
+        trace = getattr(self, '_switch_trace', None)
+        if trace is not None and not casting:
+            trace.mark('ui_surface_revealed')
         self._mark_playing_channel()
         if not self.cast_manager.is_connected:
             for name, delay in (('hw_check_timer', 3000), ('hw_check_late_timer', 30000)):
@@ -10082,6 +10091,8 @@ class TVHeadendClient(QMainWindow):
                 channel = Channel.from_raw(channel_data)
             self._play_generation += 1
             generation = self._play_generation
+            trace = ChannelSwitchTrace.create(generation, channel.name)
+            self._switch_trace = trace
             self._playback_channel = channel
             self._playback_server = self._channels_server
             self._remember_channel(channel)
@@ -10117,13 +10128,23 @@ class TVHeadendClient(QMainWindow):
             self._stream = None
             self._show_playback_wait()
             self._mark_playing_channel(scroll=True)
-            self.player.stop()
             self.statusbar.showMessage(f"Starting: {channel.name}")
+
+            def resolve(backend):
+                if trace is not None:
+                    trace.mark('url_request')
+                try:
+                    return backend.stream_url(channel, profile=profile or None)
+                finally:
+                    if trace is not None:
+                        trace.mark('url_resolved_or_failed')
 
             def address_ready(stream_url, error):
                 if generation != self._play_generation or self._playback_channel is not channel:
                     # Another channel was chosen, or playback stopped, meanwhile.
                     return
+                if trace is not None:
+                    trace.mark('url_delivered')
                 if error is not None:
                     self._playback_start_failed(error)
                     return
@@ -10133,8 +10154,20 @@ class TVHeadendClient(QMainWindow):
                 except Exception as e:
                     self._playback_start_failed(e)
 
-            self.call_server(lambda backend: backend.stream_url(channel, profile=profile or None),
-                             address_ready)
+            # Resolve the authenticated URL on the existing server worker
+            # while stopping the previous stream. The completion runs on the
+            # UI thread only after this call returns. Keep one active stream:
+            # never open a second tuner subscription here.
+            try:
+                if trace is not None:
+                    trace.mark('url_queued')
+                self.call_server(resolve, address_ready)
+            finally:
+                if trace is not None:
+                    trace.mark('stop_begin')
+                self.player.stop()
+                if trace is not None:
+                    trace.mark('stop_end')
         except Exception as e:
             self._playback_start_failed(e)
 
@@ -10145,10 +10178,21 @@ class TVHeadendClient(QMainWindow):
                         'scrambled': '', 'failed_at': None}
         self._show_playback_wait()
         self._mark_playing_channel(scroll=scroll)
+        trace = getattr(self, '_switch_trace', None)
+        if trace is not None:
+            trace.mark('ui_load_begin')
+        set_trace = getattr(self.player, 'set_switch_trace', None)
+        if set_trace is not None:
+            set_trace(trace)
         self.player.play(stream_url)
+        if trace is not None:
+            trace.mark('ui_load_return')
         self.statusbar.showMessage(f"Starting: {channel.name}")
 
     def _playback_start_failed(self, error):
+        trace = getattr(self, '_switch_trace', None)
+        if trace is not None:
+            trace.mark('ui_start_failed')
         print(f"Debug: Error in play_channel: {error}")
         if self._awaiting_playback:
             self._awaiting_playback = False
