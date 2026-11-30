@@ -47,7 +47,7 @@ enum m4b_kind { M4B_UNKNOWN, M4B_NON_VCL, M4B_DEPENDENT, M4B_INTRA, M4B_IDR, M4B
 struct m4b_result {
     enum m4b_kind kind;
     int pps, sps, picture, frame_num, recovery, exact, broken;
-    bool linked, mbaff, frame_only;
+    bool linked, mbaff, frame_only, intra_reference;
     unsigned vcl;
 };
 static inline const char *m4b_name(enum m4b_kind k)
@@ -196,6 +196,7 @@ static inline struct m4b_result m4b_inspect(struct m4b_state *s, const uint8_t *
         } else if ((type>=2 && type<=4) || (type>=13 && type<=23) || type==0 || type>=24 || (type==9 && r.vcl)) goto invalid;
         at=next;
     }
+    r.intra_reference = r.vcl && intra && reference;
     r.kind=!r.vcl ? M4B_NON_VCL : idr ? M4B_IDR : r.recovery>=0 ? M4B_RECOVERY : intra && reference ? M4B_INTRA : M4B_DEPENDENT;
     return r;
 invalid:
