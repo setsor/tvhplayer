@@ -47,7 +47,7 @@ enum m4b_kind { M4B_UNKNOWN, M4B_NON_VCL, M4B_DEPENDENT, M4B_INTRA, M4B_IDR, M4B
 struct m4b_result {
     enum m4b_kind kind;
     int pps, sps, picture, frame_num, recovery, exact, broken;
-    bool linked, mbaff, frame_only, intra_reference;
+    bool linked, mbaff, frame_only, intra_reference, aux_tail_ignored;
     unsigned vcl;
 };
 static inline const char *m4b_name(enum m4b_kind k)
@@ -124,16 +124,37 @@ static inline bool m4b_pps_prefix(struct m4b_state *s, struct m4b_bits *b)
     s->pps[pps] = (struct m4b_pps){true, sps};
     return true;
 }
-static inline bool m4b_sei(struct m4b_bits *b, struct m4b_result *r)
+static inline bool m4b_sei_policy(struct m4b_bits *b, struct m4b_result *r, bool allow_aux_tail)
 {
     if (b->n > 65536) return false;
+    bool complete_recovery0_here = false;
     while (b->pos < b->n && !b->bad) {
         unsigned type = 0, size = 0, v = m4b_byte(b);
         if (v == 128 && b->pos == b->n) return !b->bad;
         while (v == 255 && !b->bad) { type += v; v = m4b_byte(b); }
         type += v;
         do { v = m4b_byte(b); size += v; } while (v == 255 && !b->bad);
-        if (b->bad || size > b->n - b->pos) return false;
+        if (b->bad) return false;
+        /* Narrow opt-in: a complete recovery0 message in this very NAL
+         * precedes the final registered user-data message (type 4).
+         * Count actual unescaped bytes, not the EBSP length. No scanning
+         * past the malformed tail, and never forgive invalid EPB syntax.
+         * Accept only missing trailing bits or one missing payload byte. */
+        if (allow_aux_tail && type == 4 && complete_recovery0_here) {
+            struct m4b_bits tail = *b;
+            size_t available = 0;
+            while (tail.pos < tail.n && !tail.bad) {
+                m4b_byte(&tail);
+                available++;
+            }
+            if (!tail.bad && available && size &&
+                (size == available || size == available + 1)) {
+                r->aux_tail_ignored = true;
+                b->pos = b->n;
+                return true;
+            }
+        }
+        if (size > b->n - b->pos) return false;
         if (type == 6) {
             uint8_t raw[16];
             if (!size || size > sizeof(raw) || r->recovery >= 0) return false;
@@ -148,6 +169,9 @@ static inline bool m4b_sei(struct m4b_bits *b, struct m4b_result *r)
             r->recovery = (int)((1u << z) - 1 + count);
             r->exact = !!(raw[bit / 8] & (128u >> (bit % 8))); bit++;
             r->broken = !!(raw[bit / 8] & (128u >> (bit % 8)));
+            /* UE(0), exact flag, broken=0, changing_slice_group_idc=0,
+             * payload_bit_equal_to_one and zero alignment. */
+            complete_recovery0_here = size == 1 && (raw[0] & 0xbf) == 0x84;
         } else {
             for (unsigned i = 0; i < size && !b->bad; i++) m4b_byte(b);
         }
@@ -159,7 +183,7 @@ static inline size_t m4b_start(const uint8_t *p, size_t n, size_t at)
     for (; at + 2 < n; at++) if (!p[at] && !p[at+1] && p[at+2] == 1) return at;
     return n;
 }
-static inline struct m4b_result m4b_inspect(struct m4b_state *s, const uint8_t *p, size_t n)
+static inline struct m4b_result m4b_inspect_policy(struct m4b_state *s, const uint8_t *p, size_t n, bool allow_aux_tail)
 {
     struct m4b_result r = {.pps=-1,.sps=-1,.picture=-1,.frame_num=-1,.recovery=-1,.exact=-1,.broken=-1};
     if (!p || n < 4 || n > 16u * 1024u * 1024u) goto invalid;
@@ -178,7 +202,7 @@ static inline struct m4b_result m4b_inspect(struct m4b_state *s, const uint8_t *
             if (r.vcl) goto invalid;
             if (!(type == 7 ? m4b_sps_prefix(s,&b) : m4b_pps_prefix(s,&b))) goto invalid;
         } else if (type == 6 && !r.vcl) {
-            if (!m4b_sei(&b,&r)) goto invalid;
+            if (!m4b_sei_policy(&b,&r,allow_aux_tail)) goto invalid;
         } else if (type == 1 || type == 5) {
             unsigned mb=m4b_ue(&b), st=m4b_ue(&b), pid=m4b_ue(&b);
             if (b.bad || st > 9 || pid >= 256 || !s->pps[pid].seen) goto invalid;
@@ -204,5 +228,9 @@ invalid:
     memset(s,0,sizeof(*s));
     r.kind=M4B_UNKNOWN; r.linked=false;
     return r;
+}
+static inline struct m4b_result m4b_inspect(struct m4b_state *s, const uint8_t *p, size_t n)
+{
+    return m4b_inspect_policy(s,p,n,false);
 }
 #endif

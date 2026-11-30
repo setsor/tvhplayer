@@ -17,14 +17,21 @@ struct m4r1_gate {
     unsigned dropped;
     size_t bytes;
 };
-static inline enum m4r1_access m4r1_access_point(const uint8_t *p, size_t n, bool key)
+static inline enum m4r1_access m4r1_access_policy(const uint8_t *p, size_t n, bool key, bool allow_aux_tail, bool *tolerated)
 {
+    if (tolerated) *tolerated = false;
     if (!key)
         return M4R1_NONE;
     /* A fresh map requires linked in-band SPS/PPS in the admitted packet.
      * Never assume discarded parameter sets reached the decoder. */
     struct m4b_state fresh = {0};
     struct m4b_result r = m4b_inspect(&fresh, p, n);
+    if (!r.linked && allow_aux_tail) {
+        memset(&fresh, 0, sizeof(fresh));
+        r = m4b_inspect_policy(&fresh, p, n, true);
+        if (!r.aux_tail_ignored || r.kind != M4B_RECOVERY)
+            return M4R1_NONE;
+    }
     if (!r.linked || !r.intra_reference || r.frame_only || r.mbaff ||
         r.picture < 0 || !r.vcl)
         return M4R1_NONE;
@@ -32,9 +39,15 @@ static inline enum m4r1_access m4r1_access_point(const uint8_t *p, size_t n, boo
         return M4R1_IDR;
     /* exact_match=0 is common in this corpus; count=0 is evidence,
      * not a guarantee of pixel identity, reference validity or paired fields. */
-    if (r.kind == M4B_RECOVERY && r.recovery == 0 && r.broken == 0)
+    if (r.kind == M4B_RECOVERY && r.recovery == 0 && r.broken == 0) {
+        if (tolerated) *tolerated = r.aux_tail_ignored;
         return M4R1_RECOVERY0;
+    }
     return M4R1_NONE;
+}
+static inline enum m4r1_access m4r1_access_point(const uint8_t *p, size_t n, bool key)
+{
+    return m4r1_access_policy(p,n,key,false,NULL);
 }
 static inline enum m4r1_action m4r1_step(struct m4r1_gate *g,
                                        enum m4r1_access access,

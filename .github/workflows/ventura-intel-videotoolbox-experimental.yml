@@ -1,9 +1,9 @@
-name: TVHplayer 4.7.6 - Decoder Startup M4-R1
+name: TVHplayer 4.7.6 - Decoder Startup M4-R2
 
 on:
   push:
     branches:
-      - experiment/decoder-startup-m4-r1
+      - experiment/decoder-startup-m4-r2
   workflow_dispatch:
 
 permissions:
@@ -88,7 +88,7 @@ jobs:
             libwebp
           init-shell: bash
 
-      - name: Rebuild shared FFmpeg 9.1 with validated P4-RC1
+      - name: Rebuild shared FFmpeg 9.1 with P4-RC1 and opt-in P5
         run: bash macos/build-ffmpeg.sh
 
       - name: Record resolved native dependencies and hardware capabilities
@@ -159,6 +159,8 @@ jobs:
           SRC="$GITHUB_WORKSPACE/_vendor/mpv-0.42.0"
           clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined macos/test-mpv-m4r1.c -o "$RUNNER_TEMP/m4r1-test"
           "$RUNNER_TEMP/m4r1-test" | tee "$RUNNER_TEMP/ventura-results/mpv-m4r1-test.log"
+          clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined macos/test-mpv-m4r2s.c -o "$RUNNER_TEMP/m4r2s-test"
+          "$RUNNER_TEMP/m4r2s-test" | tee "$RUNNER_TEMP/ventura-results/mpv-m4r2s-test.log"
           python macos/apply-mpv-m4-r1.py "$SRC"
           git -C "$SRC" diff --check
           git -C "$SRC" diff -- video/decode/vd_lavc.c | tee "$RUNNER_TEMP/ventura-results/mpv-m3-m4-r1.diff"
@@ -503,6 +505,7 @@ jobs:
           find "$APP/Contents/Frameworks" "$APP/Contents/Resources" -name 'libavcodec.63*.dylib' -type f -print | while IFS= read -r lib; do
             strings "$lib" > "$RUNNER_TEMP/ventura-results/packaged-avcodec-strings.txt"
             grep -q 'VT_P4_RC1: controlled H264 recovery' "$RUNNER_TEMP/ventura-results/packaged-avcodec-strings.txt"
+            grep -q 'VT_P5: avcC PPS count=' "$RUNNER_TEMP/ventura-results/packaged-avcodec-strings.txt"
           done
           test -f "$RUNNER_TEMP/ventura-results/packaged-avcodec-strings.txt"
           strings "$APP/Contents/Frameworks/libmpv.2.dylib" > "$RUNNER_TEMP/ventura-results/packaged-mpv-strings.txt"
@@ -511,6 +514,7 @@ jobs:
           grep -q 'MPV_M4_B: attempt=' "$RUNNER_TEMP/ventura-results/packaged-mpv-strings.txt"
           grep -q 'MPV_M4_C1: initial intra candidate admitted' "$RUNNER_TEMP/ventura-results/packaged-mpv-strings.txt"
           grep -q 'MPV_M4_R1: admitted %s after' "$RUNNER_TEMP/ventura-results/packaged-mpv-strings.txt"
+          grep -q 'MPV_M4_R2_S: tolerated final auxiliary SEI' "$RUNNER_TEMP/ventura-results/packaged-mpv-strings.txt"
           if grep -Eq 'MPV_M[12]_RC1' "$RUNNER_TEMP/ventura-results/packaged-mpv-strings.txt"; then exit 1; fi
 
       - name: Package and verify Ventura DMG
@@ -536,18 +540,18 @@ jobs:
           fi
           # The installed app and executable are simply TVHplayer.
           # Only the downloadable DMG carries version and target architecture.
-          mv macos/dist/TVHplayer.dmg macos/dist/TVHplayer-4.7.6-macOS13-Intel-M4-R1.dmg
-          (cd macos/dist && shasum -a 256 "TVHplayer-4.7.6-macOS13-Intel-M4-R1.dmg" > "TVHplayer-4.7.6-macOS13-Intel-M4-R1.dmg.sha256")
-          ls -lh macos/dist/TVHplayer-4.7.6-macOS13-Intel-M4-R1.dmg
-          (cd macos/dist && shasum -a 256 -c "TVHplayer-4.7.6-macOS13-Intel-M4-R1.dmg.sha256")
+          mv macos/dist/TVHplayer.dmg macos/dist/TVHplayer-4.7.6-macOS13-Intel-M4-R2.dmg
+          (cd macos/dist && shasum -a 256 "TVHplayer-4.7.6-macOS13-Intel-M4-R2.dmg" > "TVHplayer-4.7.6-macOS13-Intel-M4-R2.dmg.sha256")
+          ls -lh macos/dist/TVHplayer-4.7.6-macOS13-Intel-M4-R2.dmg
+          (cd macos/dist && shasum -a 256 -c "TVHplayer-4.7.6-macOS13-Intel-M4-R2.dmg.sha256")
 
       - name: Upload validated Ventura Intel DMG
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: TVHplayer-4.7.6-macOS13-Intel-M4-R1-DMG
+          name: TVHplayer-4.7.6-macOS13-Intel-M4-R2-DMG
           path: |
-            macos/dist/TVHplayer-4.7.6-macOS13-Intel-M4-R1.dmg
-            macos/dist/TVHplayer-4.7.6-macOS13-Intel-M4-R1.dmg.sha256
+            macos/dist/TVHplayer-4.7.6-macOS13-Intel-M4-R2.dmg
+            macos/dist/TVHplayer-4.7.6-macOS13-Intel-M4-R2.dmg.sha256
           if-no-files-found: error
           retention-days: 14
 
@@ -555,7 +559,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: ventura-intel-m4-r1-test-reports
+          name: ventura-intel-m4-r2-test-reports
           path: |
             ${{ runner.temp }}/ventura-results/
             ${{ runner.temp }}/ventura-macho-audit.tsv

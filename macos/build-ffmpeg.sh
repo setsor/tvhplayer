@@ -82,6 +82,10 @@ configure = src / "configure"
 configure.write_text(configure.read_text().replace("-Wl,-single_module", ""))
 PY
 
+# Apply the independent opt-in P5 avcC experiment after P4.
+python "$ROOT/macos/apply-ffmpeg-p5.py" "$SRC" | tee "$RESULTS/ffmpeg-p5-apply.log"
+python "$ROOT/macos/test-ffmpeg-p5.py" "$SRC" | tee "$RESULTS/ffmpeg-p5-test.log"
+echo "apply-ffmpeg-p5.py" >> "$RESULTS/ffmpeg-applied-patches.txt"
 # Preserve the original feature flags and use the active prefix's headers/libs.
 # The original compiler paths are from another build host and cannot be reused.
 python - "$SRC" "$RESULTS" <<'PY'
@@ -149,4 +153,5 @@ test "$(pkg-config --modversion libavcodec)" = 63.24.100
 test "$(pkg-config --modversion libavformat)" = 63.16.100
 strings "$CONDA_PREFIX/lib/libavcodec.63.dylib" > "$WORK/libavcodec-strings.txt"
 grep -q 'VT_P4_RC1: controlled H264 recovery' "$WORK/libavcodec-strings.txt"
+grep -q 'VT_P5: avcC PPS count=' "$WORK/libavcodec-strings.txt"
 otool -L "$CONDA_PREFIX/bin/ffmpeg" "$CONDA_PREFIX/lib/libavcodec.63.dylib" | tee "$RESULTS/ffmpeg-p4-linkage.txt"
