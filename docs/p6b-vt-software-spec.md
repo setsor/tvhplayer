@@ -1,0 +1,12 @@
+# P6B: software-only VideoToolbox specification, distinct from readback
+
+Base: 086845213800b4986f294cd3efb4be23b5fcab79. P6 physical terminal transcript 2026-12-01: default and explicit hardware reproduce the historical full-capture discrepancy and FIRST_IDR 81-frame timeout. Both explicit hardware sessions have property readback=1. Native FFmpeg SW completes 405 and 326 frames. Explicit Apple SW creation returns 0 but query returns -12900 and no usable value; P6 rejects the session before decode. Uploaded ZIP was the runner package, not the result report. Evidence here is limited to the transcript.
+
+Apple's documented EnableHardwareAcceleratedVideoDecoder=false explicitly prohibits hardware acceleration. RequireHardware overrides Enable; it must not be present. The UsingHardwareAcceleratedVideoDecoder documentation describes querying after enabling hardware. -12900 is kVTPropertyNotSupportedErr; it does not mean session creation failed or independently establish software use.
+- https://developer.apple.com/documentation/videotoolbox/kvtvideodecoderspecification_enablehardwareacceleratedvideodecoder
+- https://developer.apple.com/documentation/videotoolbox/kvtdecompressionpropertykey_usinghardwareacceleratedvideodecoder
+- https://developer.apple.com/documentation/videotoolbox/kvtvideodecoderspecification_requirehardwareacceleratedvideodecoder
+
+New opt-in H264 mode TVHPLAYER_EXPERIMENT_P6_VT_BACKEND=software-spec. Check the actual decoder_spec passed to Create: EnableHardware=false and RequireHardware absent. On create success, admit if the property explicitly reports using_hw=0, or only when query_status=kVTPropertyNotSupportedErr, value absent, using_hw unknown, and the no-hardware specification was checked. Log verified (readback), accepted, spec_no_hw and admitted_by_spec separately. Never rewrite unknown to using_hw=0. Existing strict software and hardware modes still reject unsupported property. Other errors and positive hardware readback are rejected. Default selection, P4/P5 and MPV unchanged.
+
+Physical test: use existing FULL and FIRST_IDR sources, re-establish native SW hash reference and run only software-spec. Do not repeat known blocking HW controls. Report successful decode by documented software-only spec, explicitly distinguish from independently verified actual backend. If it returns pixels, compare them; if unavailable or hangs, retain evidence. No production acceptance. Need eventual targeted mitigation and broader validation; do not infer GPU silicon defect.
