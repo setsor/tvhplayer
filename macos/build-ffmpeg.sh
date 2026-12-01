@@ -108,6 +108,11 @@ python "$ROOT/macos/apply-ffmpeg-p7-fields.py" "$SRC" | tee "$RESULTS/ffmpeg-p7-
 python "$ROOT/macos/test-ffmpeg-p7-fields.py" "$SRC" | tee "$RESULTS/ffmpeg-p7-fields-test.log"
 echo "apply-ffmpeg-p7-fields.py" >> "$RESULTS/ffmpeg-applied-patches.txt"
 cp "$SRC/libavcodec/videotoolbox.c" "$RESULTS/videotoolbox-p7-fields.c"
+python "$ROOT/macos/apply-ffmpeg-p8-pair.py" "$SRC" | tee "$RESULTS/ffmpeg-p8-pair-apply.log"
+python "$ROOT/macos/test-ffmpeg-p8-pair.py" "$SRC" | tee "$RESULTS/ffmpeg-p8-pair-test.log"
+echo "apply-ffmpeg-p8-pair.py" >> "$RESULTS/ffmpeg-applied-patches.txt"
+cp "$SRC/libavcodec/videotoolbox.c" "$RESULTS/videotoolbox-p8-pair.c"
+cp "$SRC/libavcodec/vt_internal.h" "$RESULTS/vt_internal-p8-pair.h"
 # Preserve the original feature flags and use the active prefix's headers/libs.
 # The original compiler paths are from another build host and cannot be reused.
 python - "$SRC" "$RESULTS" <<'PY'
@@ -137,7 +142,7 @@ cmd = ["./configure", *flags,
        f"--extra-cxxflags={common} -I{prefix}/include",
        f"--extra-ldflags={common} -L{prefix}/lib -Wl,-rpath,{prefix}/lib",
        "--install-name-dir=@rpath", "--enable-rpath",
-       "--extra-version=tvhplayer-p4-rc1-rca4-p6bvt-p7fields"]
+       "--extra-version=tvhplayer-p4-rc1-rca4-p6bvt-p7fields-p8pair"]
 (results / "ffmpeg-configure-command.txt").write_text(shlex.join(cmd) + "\n")
 subprocess.run(cmd, cwd=src, check=True)
 PY
@@ -182,4 +187,5 @@ grep -q 'VT_P6_BACKEND: requested=' "$WORK/libavcodec-strings.txt"
 grep -q 'admitted_by_spec=' "$WORK/libavcodec-strings.txt"
 grep -q 'VT_P7_FIELDMODE:' "$WORK/libavcodec-strings.txt"
 grep -q 'VT_P7_FIELDS:' "$WORK/libavcodec-strings.txt"
+grep -q 'VT_P8_PAIR: action=' "$WORK/libavcodec-strings.txt"
 otool -L "$CONDA_PREFIX/bin/ffmpeg" "$CONDA_PREFIX/lib/libavcodec.63.dylib" | tee "$RESULTS/ffmpeg-p4-linkage.txt"
