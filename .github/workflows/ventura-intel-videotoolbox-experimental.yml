@@ -1,9 +1,9 @@
-name: TVHplayer 4.7.6 - Decoder Startup P6B-VT
+name: TVHplayer 4.7.6 - Decoder Startup P7-FIELDS
 
 on:
   push:
     branches:
-      - experiment/p6-vt-backend-isolation
+      - experiment/p7-vt-field-provenance
   workflow_dispatch:
 
 permissions:
@@ -510,6 +510,8 @@ jobs:
             grep -q 'VT_P4_RCA4: ts_us=' "$RUNNER_TEMP/ventura-results/packaged-avcodec-strings.txt"
             grep -q 'VT_P6_BACKEND: requested=' "$RUNNER_TEMP/ventura-results/packaged-avcodec-strings.txt"
             grep -q 'admitted_by_spec=' "$RUNNER_TEMP/ventura-results/packaged-avcodec-strings.txt"
+            grep -q 'VT_P7_FIELDMODE:' "$RUNNER_TEMP/ventura-results/packaged-avcodec-strings.txt"
+            grep -q 'VT_P7_FIELDS:' "$RUNNER_TEMP/ventura-results/packaged-avcodec-strings.txt"
           done
           test -f "$RUNNER_TEMP/ventura-results/packaged-avcodec-strings.txt"
           strings "$APP/Contents/Frameworks/libmpv.2.dylib" > "$RUNNER_TEMP/ventura-results/packaged-mpv-strings.txt"
@@ -544,18 +546,18 @@ jobs:
           fi
           # The installed app and executable are simply TVHplayer.
           # Only the downloadable DMG carries version and target architecture.
-          mv macos/dist/TVHplayer.dmg macos/dist/TVHplayer-4.7.6-macOS13-Intel-P6B-VT.dmg
-          (cd macos/dist && shasum -a 256 "TVHplayer-4.7.6-macOS13-Intel-P6B-VT.dmg" > "TVHplayer-4.7.6-macOS13-Intel-P6B-VT.dmg.sha256")
-          ls -lh macos/dist/TVHplayer-4.7.6-macOS13-Intel-P6B-VT.dmg
-          (cd macos/dist && shasum -a 256 -c "TVHplayer-4.7.6-macOS13-Intel-P6B-VT.dmg.sha256")
+          mv macos/dist/TVHplayer.dmg macos/dist/TVHplayer-4.7.6-macOS13-Intel-P7-FIELDS.dmg
+          (cd macos/dist && shasum -a 256 "TVHplayer-4.7.6-macOS13-Intel-P7-FIELDS.dmg" > "TVHplayer-4.7.6-macOS13-Intel-P7-FIELDS.dmg.sha256")
+          ls -lh macos/dist/TVHplayer-4.7.6-macOS13-Intel-P7-FIELDS.dmg
+          (cd macos/dist && shasum -a 256 -c "TVHplayer-4.7.6-macOS13-Intel-P7-FIELDS.dmg.sha256")
 
       - name: Upload validated Ventura Intel DMG
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: TVHplayer-4.7.6-macOS13-Intel-P6B-VT-DMG
+          name: TVHplayer-4.7.6-macOS13-Intel-P7-FIELDS-DMG
           path: |
-            macos/dist/TVHplayer-4.7.6-macOS13-Intel-P6B-VT.dmg
-            macos/dist/TVHplayer-4.7.6-macOS13-Intel-P6B-VT.dmg.sha256
+            macos/dist/TVHplayer-4.7.6-macOS13-Intel-P7-FIELDS.dmg
+            macos/dist/TVHplayer-4.7.6-macOS13-Intel-P7-FIELDS.dmg.sha256
           if-no-files-found: error
           retention-days: 14
 
@@ -563,7 +565,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: ventura-intel-p6b-vt-test-reports
+          name: ventura-intel-p7-fields-test-reports
           path: |
             ${{ runner.temp }}/ventura-results/
             ${{ runner.temp }}/ventura-macho-audit.tsv
