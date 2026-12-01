@@ -92,6 +92,10 @@ python "$ROOT/macos/apply-ffmpeg-p4-rca.py" "$SRC" | tee "$RESULTS/ffmpeg-p4-rca
 python "$ROOT/macos/test-ffmpeg-p4-rca.py" "$SRC" | tee "$RESULTS/ffmpeg-p4-rca-test.log"
 echo "apply-ffmpeg-p4-rca.py" >> "$RESULTS/ffmpeg-applied-patches.txt"
 cp "$SRC/libavcodec/videotoolbox.c" "$RESULTS/videotoolbox-p4-rca.c"
+python "$ROOT/macos/apply-ffmpeg-p4-rca4.py" "$SRC" | tee "$RESULTS/ffmpeg-p4-rca4-apply.log"
+python "$ROOT/macos/test-ffmpeg-p4-rca4.py" "$SRC" | tee "$RESULTS/ffmpeg-p4-rca4-test.log"
+echo "apply-ffmpeg-p4-rca4.py" >> "$RESULTS/ffmpeg-applied-patches.txt"
+cp "$SRC/libavcodec/videotoolbox.c" "$RESULTS/videotoolbox-p4-rca4.c"
 # Preserve the original feature flags and use the active prefix's headers/libs.
 # The original compiler paths are from another build host and cannot be reused.
 python - "$SRC" "$RESULTS" <<'PY'
@@ -121,7 +125,7 @@ cmd = ["./configure", *flags,
        f"--extra-cxxflags={common} -I{prefix}/include",
        f"--extra-ldflags={common} -L{prefix}/lib -Wl,-rpath,{prefix}/lib",
        "--install-name-dir=@rpath", "--enable-rpath",
-       "--extra-version=tvhplayer-p4-rc1-rca"]
+       "--extra-version=tvhplayer-p4-rc1-rca4"]
 (results / "ffmpeg-configure-command.txt").write_text(shlex.join(cmd) + "\n")
 subprocess.run(cmd, cwd=src, check=True)
 PY
@@ -161,4 +165,5 @@ strings "$CONDA_PREFIX/lib/libavcodec.63.dylib" > "$WORK/libavcodec-strings.txt"
 grep -q 'VT_P4_RC1: controlled H264 recovery' "$WORK/libavcodec-strings.txt"
 grep -q 'VT_P5: avcC PPS count=' "$WORK/libavcodec-strings.txt"
 grep -q 'VT_P4_RCA: mode=' "$WORK/libavcodec-strings.txt"
+grep -q 'VT_P4_RCA4: ts_us=' "$WORK/libavcodec-strings.txt"
 otool -L "$CONDA_PREFIX/bin/ffmpeg" "$CONDA_PREFIX/lib/libavcodec.63.dylib" | tee "$RESULTS/ffmpeg-p4-linkage.txt"

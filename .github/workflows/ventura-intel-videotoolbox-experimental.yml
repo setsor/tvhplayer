@@ -1,4 +1,4 @@
-name: TVHplayer 4.7.6 - Decoder Startup P4-RCA
+name: TVHplayer 4.7.6 - Decoder Startup P4-RCA4
 
 on:
   push:
@@ -507,6 +507,7 @@ jobs:
             grep -q 'VT_P4_RC1: controlled H264 recovery' "$RUNNER_TEMP/ventura-results/packaged-avcodec-strings.txt"
             grep -q 'VT_P5: avcC PPS count=' "$RUNNER_TEMP/ventura-results/packaged-avcodec-strings.txt"
             grep -q 'VT_P4_RCA: mode=' "$RUNNER_TEMP/ventura-results/packaged-avcodec-strings.txt"
+            grep -q 'VT_P4_RCA4: ts_us=' "$RUNNER_TEMP/ventura-results/packaged-avcodec-strings.txt"
           done
           test -f "$RUNNER_TEMP/ventura-results/packaged-avcodec-strings.txt"
           strings "$APP/Contents/Frameworks/libmpv.2.dylib" > "$RUNNER_TEMP/ventura-results/packaged-mpv-strings.txt"
@@ -541,18 +542,18 @@ jobs:
           fi
           # The installed app and executable are simply TVHplayer.
           # Only the downloadable DMG carries version and target architecture.
-          mv macos/dist/TVHplayer.dmg macos/dist/TVHplayer-4.7.6-macOS13-Intel-P4-RCA.dmg
-          (cd macos/dist && shasum -a 256 "TVHplayer-4.7.6-macOS13-Intel-P4-RCA.dmg" > "TVHplayer-4.7.6-macOS13-Intel-P4-RCA.dmg.sha256")
-          ls -lh macos/dist/TVHplayer-4.7.6-macOS13-Intel-P4-RCA.dmg
-          (cd macos/dist && shasum -a 256 -c "TVHplayer-4.7.6-macOS13-Intel-P4-RCA.dmg.sha256")
+          mv macos/dist/TVHplayer.dmg macos/dist/TVHplayer-4.7.6-macOS13-Intel-P4-RCA4.dmg
+          (cd macos/dist && shasum -a 256 "TVHplayer-4.7.6-macOS13-Intel-P4-RCA4.dmg" > "TVHplayer-4.7.6-macOS13-Intel-P4-RCA4.dmg.sha256")
+          ls -lh macos/dist/TVHplayer-4.7.6-macOS13-Intel-P4-RCA4.dmg
+          (cd macos/dist && shasum -a 256 -c "TVHplayer-4.7.6-macOS13-Intel-P4-RCA4.dmg.sha256")
 
       - name: Upload validated Ventura Intel DMG
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: TVHplayer-4.7.6-macOS13-Intel-P4-RCA-DMG
+          name: TVHplayer-4.7.6-macOS13-Intel-P4-RCA4-DMG
           path: |
-            macos/dist/TVHplayer-4.7.6-macOS13-Intel-P4-RCA.dmg
-            macos/dist/TVHplayer-4.7.6-macOS13-Intel-P4-RCA.dmg.sha256
+            macos/dist/TVHplayer-4.7.6-macOS13-Intel-P4-RCA4.dmg
+            macos/dist/TVHplayer-4.7.6-macOS13-Intel-P4-RCA4.dmg.sha256
           if-no-files-found: error
           retention-days: 14
 
@@ -560,7 +561,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: ventura-intel-p4-rca-test-reports
+          name: ventura-intel-p4-rca4-test-reports
           path: |
             ${{ runner.temp }}/ventura-results/
             ${{ runner.temp }}/ventura-macho-audit.tsv
