@@ -1,0 +1,16 @@
+# P4 RCA-6 and P6 backend isolation
+
+Base RCA4: 0ee6e312fdff2d6f49858c872d4253a0a8d58988. No production change.
+
+RCA-6 (TLC HD R2) reproduced 405/405 SW and 405/405 VT frame hashes from RCA3. After the first IDR, even-line luma agrees exactly with SW on 0/326 frames; odd-line luma agrees on 325/326. 147 even-line fields have a sampled MSE less than half at SW PTS+3600 ticks versus same PTS, while none of the neighboring fields is bitwise identical. Selected full-resolution case PTS 4953416304: even-line PSNR 10.3373 -> 38.2359 dB when compared to the next SW frame; odd-line MSE 0 at same PTS. This supports an association anomaly, not an instruction to shift timestamps or swap fields.
+
+First-IDR cut reproduced the 81-frame native timeout with RCA4 trace. Decode submission #142 remained outstanding at frame_num 9 / POC 65702 / PTS 4953506304, first top field, pending=1 done=0. Stack: 2569 samples waiting in the same VideoToolbox/XPC path. Unlike RCA4B this was a first field, not a frame picture. The cause inside Apple is not observable. R2-V corpus has 97 frame-only, 123 field-only, 16 mixed (13 channels), 74 other/unclassified captures. M3's SPS gate cannot identify actual mixed pictures: TLC and PRO ARENA gate=keep. Do not blanket-disable interlaced hardware.
+
+P6 is an explicit backend comparison, not a field fix or automatic fallback. Existing P4/P5 and MPV policy unchanged. Apple documents EnableHardwareAcceleratedVideoDecoder=false to prohibit hardware, and UsingHardwareAcceleratedVideoDecoder as the actual-session property. Explicit H264 modes TVHPLAYER_EXPERIMENT_P6_VT_BACKEND=hardware|software. Unset/unknown values and other codecs preserve default policy. Software mode omits RequireHardware. Query each newly created explicit session and reject unknown/mismatched property. A VideoToolbox-format AVFrame alone is not proof of hardware. A rejected/unsupported software session is inconclusive, not a failed pixel comparison. Query itself may perturb timing; default must first reproduce RCA6. No DPB edits, PTS correction, field swapping, error suppression, or changed fallback.
+
+Apple API:
+https://developer.apple.com/documentation/videotoolbox/kvtvideodecoderspecification_enablehardwareacceleratedvideodecoder
+https://developer.apple.com/documentation/videotoolbox/kvtdecompressionpropertykey_usinghardwareacceleratedvideodecoder
+https://developer.apple.com/documentation/videotoolbox/kvtvideodecoderspecification_requirehardwareacceleratedvideodecoder
+
+Physical gates: use the same TLC R2 complete capture and verified FIRST_IDR suffix; compare FFmpeg native SW, default VT, verified explicit HW VT and verified explicit SW VT. Preserve source/PTS/hash and field comparisons. Only attribute differences to selected backend when modes verified and reproductions agree. If Apple SW unavailable, this experiment does not localize further. If Apple SW matches reference while HW diverges or stalls, implicates hardware-specific path, not necessarily the GPU silicon. If both exhibit defect, investigate shared sample/field interface, session handling and ownership. If software policy is needed temporarily, prefer ordinary FFmpeg SW for identified affected streams, not a new unconditional default. Main stays HOLD.
