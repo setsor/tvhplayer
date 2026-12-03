@@ -1,9 +1,9 @@
-name: TVHplayer 4.7.6 - macOS Ventura Intel
+name: TVHplayer 4.7.6 - Ventura Intel subtitles and logo emboss
 
 on:
   push:
     branches:
-      - main
+      - build/ventura-intel-4.7.6-subtitles-emboss
     paths:
       - 'tvhplayer/**'
       - 'icons/**'
@@ -45,7 +45,7 @@ jobs:
           assert Path('packaging/build-native.py').is_file()
           assert Path('macos/audit-native-minos.py').is_file()
           assert Path('macos/smoke_libmpv.py').is_file()
-          print('PASS: pristine upstream 4.7.6 with Ventura packaging helpers')
+          print('PASS: upstream 4.7.6 base with subtitles and channel-list emboss')
           PY
   build:
     needs: preflight
@@ -60,15 +60,29 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Verify only Ventura build files differ from upstream
+      - name: Verify only approved UI and packaging changes differ from upstream
         run: |
           set -euo pipefail
           base=b697fceac25a3dd543b448b0ca5943793428b5cc
           git cat-file -e "$base^{commit}"
-          bad=$(git diff --name-only "$base" HEAD | grep -Ev '^(\.github/workflows/ventura-intel-4\.7\.6\.yml|macos/audit-native-minos\.py|macos/smoke_libmpv\.py)$' || true)
-          if [[ -n "$bad" ]]; then echo "ERROR: non-packaging source changes: $bad"; exit 1; fi
+          bad=$(git diff --name-only "$base" HEAD | grep -Ev '^(\.github/workflows/ventura-intel-4\.7\.6\.yml|macos/audit-native-minos\.py|macos/smoke_libmpv\.py|tvhplayer/tvhplayer\.py|tvhplayer/channel_view\.py|tvhplayer/core/models\.py|tvhplayer/core/subtitle_preferences\.py|tests/test_subtitle_preferences\.py|tests/test_server_dialog\.py|tests/test_channel_view\.py|tests/test_pyqt6_ui\.py)$' || true)
+          if [[ -n "$bad" ]]; then echo "ERROR: unexpected source changes: $bad"; exit 1; fi
           grep -q 'version="4.7.6"' setup.py
-          echo 'PASS: only Ventura packaging and smoke checks differ from upstream'
+          # Keep the original decoder integration and idle/wait UI.
+          python3 - <<'PY'
+          import ast
+          import subprocess
+          from pathlib import Path
+          base = '77c5781a99b45f2dcc1294884e70f764dbda26de'
+          before = ast.parse(subprocess.check_output(
+              ['git', 'show', base + ':tvhplayer/tvhplayer.py'], text=True))
+          after = ast.parse(Path('tvhplayer/tvhplayer.py').read_text())
+          for name in ('IdleSplash', 'PlaybackSpinner'):
+              old = next(n for n in before.body if isinstance(n, ast.ClassDef) and n.name == name)
+              new = next(n for n in after.body if isinstance(n, ast.ClassDef) and n.name == name)
+              assert ast.dump(old) == ast.dump(new), name
+          PY
+          echo 'PASS: subtitles and channel-list emboss only; native decoder and splash unchanged'
 
       - name: Install macOS 13-compatible conda native mpv and FFmpeg
         uses: mamba-org/setup-micromamba@v3.2.1
@@ -226,6 +240,12 @@ jobs:
           # Do not silently deselect individual upstream tests.
           for testfile in \
             tests/test_config.py \
+            tests/test_subtitle_preferences.py \
+            tests/test_server_dialog.py::test_restored_server_subtitle_preferences_are_independent_drafts \
+            tests/test_channel_view.py::test_restored_embossed_channel_logo_keeps_transparent_background_and_artwork \
+            tests/test_pyqt6_ui.py::test_restored_live_subtitle_defaults_late_tracks_manual_override_and_stop \
+            tests/test_pyqt6_ui.py::test_playback_menu_lists_tracks_and_deinterlace \
+            tests/test_pyqt6_ui.py::test_the_idle_logo_shrinks_with_the_player \
             tests/test_mpv_player.py \
             tests/test_guide_view.py \
             tests/test_recording_folder.py \
@@ -348,18 +368,18 @@ jobs:
           fi
           # The installed app and executable are simply TVHplayer.
           # Only the downloadable DMG carries version and target architecture.
-          mv macos/dist/TVHplayer.dmg macos/dist/TVHplayer-4.7.6-macOS13-Intel.dmg
-          (cd macos/dist && shasum -a 256 "TVHplayer-4.7.6-macOS13-Intel.dmg" > "TVHplayer-4.7.6-macOS13-Intel.dmg.sha256")
-          ls -lh macos/dist/TVHplayer-4.7.6-macOS13-Intel.dmg
-          (cd macos/dist && shasum -a 256 -c "TVHplayer-4.7.6-macOS13-Intel.dmg.sha256")
+          mv macos/dist/TVHplayer.dmg macos/dist/TVHplayer-4.7.6-macOS13-Intel-Subtitles-Emboss.dmg
+          (cd macos/dist && shasum -a 256 "TVHplayer-4.7.6-macOS13-Intel-Subtitles-Emboss.dmg" > "TVHplayer-4.7.6-macOS13-Intel-Subtitles-Emboss.dmg.sha256")
+          ls -lh macos/dist/TVHplayer-4.7.6-macOS13-Intel-Subtitles-Emboss.dmg
+          (cd macos/dist && shasum -a 256 -c "TVHplayer-4.7.6-macOS13-Intel-Subtitles-Emboss.dmg.sha256")
 
       - name: Publish verified Intel DMG
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: TVHplayer-4.7.6-macOS13-Intel-DMG
+          name: TVHplayer-4.7.6-macOS13-Intel-Subtitles-Emboss-DMG
           path: |
-            macos/dist/TVHplayer-4.7.6-macOS13-Intel.dmg
-            macos/dist/TVHplayer-4.7.6-macOS13-Intel.dmg.sha256
+            macos/dist/TVHplayer-4.7.6-macOS13-Intel-Subtitles-Emboss.dmg
+            macos/dist/TVHplayer-4.7.6-macOS13-Intel-Subtitles-Emboss.dmg.sha256
           if-no-files-found: error
           retention-days: 14
 

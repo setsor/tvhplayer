@@ -162,6 +162,49 @@ def programme_text(event, now, with_start=False):
     return text, '\n'.join(lines), ', '.join(lines[:3])
 
 
+def embossed_logo(pixmap, palette=None, size=LOGO_SIZE):
+    """A fine light edge and dark shadow around the original alpha silhouette.
+
+    No filled rectangle is added. The image on disk and its original colors
+    remain untouched.
+    """
+    if pixmap is None or pixmap.isNull():
+        return QPixmap()
+    palette = palette or QApplication.palette()
+    dark = palette.color(QPalette.ColorRole.Base).lightness() < 128
+    area = QSize(max(1, size.width() - 4), max(1, size.height() - 4))
+    image = pixmap.scaled(
+        area, Qt.AspectRatioMode.KeepAspectRatio,
+        Qt.TransformationMode.SmoothTransformation,
+    )
+
+    def silhouette(color):
+        mask = QPixmap(image.size())
+        mask.fill(Qt.GlobalColor.transparent)
+        p = QPainter(mask)
+        p.drawPixmap(0, 0, image)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+        p.fillRect(mask.rect(), color)
+        p.end()
+        return mask
+
+    outline = silhouette(QColor(255, 255, 255, 55) if dark else QColor(0, 0, 0, 55))
+    light = silhouette(QColor(255, 255, 255, 105))
+    shadow = silhouette(QColor(0, 0, 0, 110))
+    result = QPixmap(size)
+    result.fill(Qt.GlobalColor.transparent)
+    p = QPainter(result)
+    x = (size.width() - image.width()) // 2
+    y = (size.height() - image.height()) // 2
+    for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+        p.drawPixmap(x + dx, y + dy, outline)
+    p.drawPixmap(x + 1, y + 1, shadow)
+    p.drawPixmap(x - 1, y - 1, light)
+    p.drawPixmap(x, y, image)
+    p.end()
+    return result
+
+
 def row_height(density, line_spacing, two_line=False):
     """Pixel height of a channel row: the taller of its text and its logo, plus padding."""
     logo, padding = DENSITY_STYLE.get(density, DENSITY_STYLE[DENSITY_COMFORTABLE])
@@ -200,7 +243,7 @@ class ChannelTableModel(QAbstractTableModel):
         self._kinds = {}
         self._logos = False
         self._pixmaps = {}
-        # Reference -> (pixmap cache key, icon). The view scales an icon to its
+        # Reference -> ((pixmap cache key, dark palette), icon). The view scales an icon to its
         # icon size; a pixmap it draws at the pixmap's own.
         self._icons = {}
         self._placeholder = None
@@ -461,9 +504,17 @@ class ChannelTableModel(QAbstractTableModel):
         pixmap = self._pixmaps.get(reference)
         if pixmap is None:
             return self._placeholder
+        palette = QApplication.palette()
+        dark = palette.color(QPalette.ColorRole.Base).lightness() < 128
+        key = (pixmap.cacheKey(), dark)
         cached = self._icons.get(reference)
-        if cached is None or cached[0] != pixmap.cacheKey():
-            cached = self._icons[reference] = (pixmap.cacheKey(), QIcon(pixmap))
+        if cached is None or cached[0] != key:
+            artwork = embossed_logo(pixmap, palette)
+            icon = QIcon()
+            for mode in (QIcon.Mode.Normal, QIcon.Mode.Selected, QIcon.Mode.Active,
+                         QIcon.Mode.Disabled):
+                icon.addPixmap(artwork, mode)
+            cached = self._icons[reference] = (key, icon)
         return cached[1]
 
     # Reading rows

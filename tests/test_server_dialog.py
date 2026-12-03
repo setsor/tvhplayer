@@ -574,3 +574,33 @@ def test_builtin_server_page(ui):
     dialog.server_list.setCurrentRow(1)
     assert dialog.pages.currentIndex() == 0
     assert not dialog.duplicate_btn.isHidden()
+
+
+def test_restored_server_subtitle_preferences_are_independent_drafts(ui):
+    first = _remote('First', subtitle_language='ron', remember_subtitle_selection=True)
+    second = _remote('Second', 'http://second:9981')
+    builtin = {'name': 'Built-in server', 'builtin': True, 'url': 'http://127.0.0.1:9981'}
+    dialog = ui.ServerDialog()
+    try:
+        dialog.load_servers([first, second, builtin])
+        assert dialog.subtitle_language_combo.currentData() == 'ron'
+        assert dialog.remember_subtitle_checkbox.isChecked()
+        result = {'phase': 'done', 'ok': True, 'ms': 1}
+        dialog.test_results[id(dialog.servers[0])] = result
+        dialog.subtitle_language_combo.setCurrentIndex(dialog.subtitle_language_combo.findData('eng'))
+        assert dialog.test_results[id(dialog.servers[0])] is result
+        dialog.server_list.setCurrentRow(1)
+        assert dialog.subtitle_language_combo.currentData() == ''
+        assert not dialog.remember_subtitle_checkbox.isChecked()
+        dialog.subtitle_language_combo.setCurrentIndex(dialog.subtitle_language_combo.findData('hun'))
+        dialog.server_list.setCurrentRow(2)
+        assert dialog.builtin_subtitle_language_combo.currentData() == ''
+        dialog.builtin_subtitle_language_combo.setCurrentIndex(dialog.builtin_subtitle_language_combo.findData('fra'))
+        saved = []
+        dialog.applied.connect(saved.append)
+        assert dialog.apply_changes()
+        assert [s['subtitle_language'] for s in saved[0]] == ['eng', 'hun', 'fra']
+        assert first['subtitle_language'] == 'ron'
+        assert 'subtitle_language' not in second
+    finally:
+        dialog.close()

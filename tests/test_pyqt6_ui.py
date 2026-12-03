@@ -6077,3 +6077,64 @@ def test_hidden_login_loads_the_last_server_without_play_on_start(monkeypatch, t
         window._confirm_quit = lambda: True
         window.background.quit()
         app.processEvents()
+
+
+def test_restored_live_subtitle_defaults_late_tracks_manual_override_and_stop(monkeypatch, tmp_path):
+    from tvhplayer.core.config import ConfigStore
+    app, ui, window, player = _make_player(monkeypatch, tmp_path)
+    try:
+        window.servers = [{'name': 'TVH', 'url': 'http://192.0.2.1:9981',
+                           'subtitle_language': 'ron', 'remember_subtitle_selection': False}]
+        monkeypatch.setattr(window, 'current_server', lambda: window.servers[0])
+        monkeypatch.setattr(window, '_watch_stream_log', lambda: None)
+        monkeypatch.setattr(window, '_watch_start', lambda: None)
+        channel = ui.Channel(uuid='one', name='One')
+
+        def start():
+            window._play_generation += 1
+            window._playback_channel = channel
+            window._playback_server = ui.server_key(window.current_server())
+            window._play_stream(channel, 'http://tv.example/stream')
+            window._awaiting_playback = False
+            window._start_subtitle_default()
+
+        player.spu = [(4, 'English')]
+        player.spu_id = 4
+        start()
+        assert player.spu_id == ui.NO_TRACK
+        assert window._subtitle_default_timer.isActive()
+        player.spu = [(4, 'English'), (7, 'DVB Subtitles - rum')]
+        window._apply_subtitle_default()
+        assert player.spu_id == 7
+        assert not window._subtitle_default_timer.isActive()
+        window._choose_subtitle_track(4)
+        window._apply_subtitle_default()
+        assert player.spu_id == 4
+        assert window.current_server()['subtitle_language'] == 'ron'
+
+        start()
+        assert player.spu_id == 7
+        window.current_server()['remember_subtitle_selection'] = True
+        window._choose_subtitle_track(4)
+        assert window.current_server()['subtitle_language'] == 'eng'
+        assert window.config_store.flush(timeout=10)
+        assert ConfigStore(tmp_path / 'tvhplayer.conf').servers[0]['subtitle_language'] == 'eng'
+
+        window._choose_subtitle_track(ui.NO_TRACK)
+        assert window.current_server()['subtitle_language'] == ''
+        start()
+        assert player.spu_id == ui.NO_TRACK
+        assert not window._subtitle_default_timer.isActive()
+
+        window.current_server()['subtitle_language'] = 'ron'
+        player.spu = [(4, 'English')]
+        start()
+        assert window._subtitle_default_timer.isActive()
+        window.stop_playback()
+        assert not window._subtitle_default_timer.isActive()
+        player.spu = [(7, 'Romanian')]
+        window._apply_subtitle_default()
+        assert player.spu_id == ui.NO_TRACK
+    finally:
+        window.close()
+        app.processEvents()

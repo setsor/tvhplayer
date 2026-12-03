@@ -112,6 +112,10 @@ try:
     from .core.tvh_admin import TvhAdmin
     from .core.conflicts import conflict_key, find_conflicts, read_tuner_use
     from .core.picons import STYLE_DARK, STYLE_LIGHT, PiconIndex, default_picon_dir, download_pack
+    from .core.subtitle_preferences import (
+        SUBTITLE_LANGUAGES, normalize_subtitle_language,
+        preferred_subtitle_track, subtitle_track_language,
+    )
     from .guide_view import GuideWindow
     from .core.channel_info import (
         DENSITIES,
@@ -218,6 +222,10 @@ except ImportError:
     from core.tvh_admin import TvhAdmin
     from core.conflicts import conflict_key, find_conflicts, read_tuner_use
     from core.picons import STYLE_DARK, STYLE_LIGHT, PiconIndex, default_picon_dir, download_pack
+    from core.subtitle_preferences import (
+        SUBTITLE_LANGUAGES, normalize_subtitle_language,
+        preferred_subtitle_track, subtitle_track_language,
+    )
     from guide_view import GuideWindow
     from core.channel_info import (
         DENSITIES,
@@ -2451,6 +2459,24 @@ class ServerDialog(QDialog):
             self._supervisor.status_changed.connect(self._on_builtin_status)
         self._show_selected()
 
+    def _subtitle_controls(self, form):
+        language = QComboBox()
+        language.addItem("Off — choose manually during playback", "")
+        for code, title, _aliases in SUBTITLE_LANGUAGES:
+            language.addItem(title, code)
+        describe(language, "Default subtitles",
+                 "Automatically show the selected language when available. Off allows manual selection.")
+        form.addRow(buddy_label("Default &subtitles:", language), language)
+        remember = QCheckBox("Remember subtitle changes made in the player")
+        describe(remember, "Remember subtitle choices",
+                 "Manual language selection or Off updates this server's default when enabled.")
+        form.addRow("", remember)
+        language.currentIndexChanged.connect(
+            lambda _index: self._edit('subtitle_language', language.currentData() or ''))
+        remember.toggled.connect(
+            lambda enabled: self._edit('remember_subtitle_selection', bool(enabled)))
+        return language, remember
+
     def _remote_page(self):
         page = QWidget()
         form = QFormLayout(page)
@@ -2498,6 +2524,7 @@ class ServerDialog(QDialog):
         self.password_input.setPlaceholderText("Optional")
         describe(self.password_input, description="Password is hidden while you type.")
         form.addRow(buddy_label("Pass&word:", self.password_input), self.password_input)
+        self.subtitle_language_combo, self.remember_subtitle_checkbox = self._subtitle_controls(form)
 
         self.test_btn = QPushButton("&Test Connection")
         describe(self.test_btn, "Test connection", "Check that TVHplayer can reach this server")
@@ -2553,6 +2580,7 @@ class ServerDialog(QDialog):
         else:
             self.autostart.setEnabled(False)
         form.addRow("", self.autostart)
+        self.builtin_subtitle_language_combo, self.builtin_remember_subtitle_checkbox = self._subtitle_controls(form)
         note = QLabel("Managed by TVHplayer. Its address can’t be edited and it can’t be removed.")
         note.setWordWrap(True)
         note.setFont(_smaller_font(note.font()))
@@ -2657,6 +2685,16 @@ class ServerDialog(QDialog):
                 self.password_input.setText(server.get('password') or '')
             finally:
                 self._loading = False
+        if server is not None:
+            self._loading = True
+            try:
+                combo = self.builtin_subtitle_language_combo if builtin else self.subtitle_language_combo
+                remember = self.builtin_remember_subtitle_checkbox if builtin else self.remember_subtitle_checkbox
+                language = normalize_subtitle_language(server.get('subtitle_language'))
+                combo.setCurrentIndex(max(0, combo.findData(language)))
+                remember.setChecked(server.get('remember_subtitle_selection') is True)
+            finally:
+                self._loading = False
         self._refresh_selected()
 
     def _refresh_selected(self):
@@ -2732,14 +2770,15 @@ class ServerDialog(QDialog):
         if self._loading:
             return
         server = self._selected_server()
-        if server is None or server.get('builtin'):
+        preference = key in ('subtitle_language', 'remember_subtitle_selection')
+        if server is None or (server.get('builtin') and not preference):
             return
         if key == 'url':
             changed = not same_server_address(server.get(key), value)
         else:
             changed = server.get(key) != value
         server[key] = value
-        if changed and key != 'name':
+        if changed and key != 'name' and not preference:
             self.test_results.pop(id(server), None)
         self._refresh_selected()
 
@@ -2774,6 +2813,8 @@ class ServerDialog(QDialog):
             'password': '',
             'protocol': PROTOCOL_HTSP,
             'htsp_port': 9982,
+            'subtitle_language': '',
+            'remember_subtitle_selection': False,
         })
         self.name_input.setFocus()
         self.name_input.selectAll()
@@ -4397,6 +4438,11 @@ class TVHeadendClient(QMainWindow):
         self._now_next_timer = QTimer(self)
         self._now_next_timer.timeout.connect(self._tick_now_next)
         self._now_next_timer.start(NOW_NEXT_TICK_MS)
+        # Tracks in live DVB streams can appear after the first video frame.
+        self._subtitle_default_timer = QTimer(self)
+        self._subtitle_default_timer.setInterval(400)
+        self._subtitle_default_timer.timeout.connect(self._apply_subtitle_default)
+        self._reset_subtitle_default()
         # Recordings to this computer, finished ones too so Tasks can list them.
         self.local_jobs = []
         self.new_local_recorder = LocalRecorder
@@ -6721,6 +6767,7 @@ class TVHeadendClient(QMainWindow):
     def stop_playback(self):
         """Stop current playback"""
         print("Debug: Stopping playback")
+        self._reset_subtitle_default()
         self._stream = None
         self._stop_start_watch()
         self._awaiting_playback = False
@@ -6892,6 +6939,109 @@ class TVHeadendClient(QMainWindow):
         ):
             self.player.show_message(text)
 
+    def _reset_subtitle_default(self):
+        self._subtitle_default_timer.stop()
+        self._subtitle_preference = None
+        self._subtitle_connection = None
+        self._subtitle_generation = None
+        self._subtitle_manual_override = False
+        self._subtitle_auto_applied = False
+        self._subtitle_attempts = 0
+
+    def _arm_subtitle_default(self):
+        """Use the current live server, never a previous channel's track ID."""
+        self._reset_subtitle_default()
+        server = self.current_server()
+        if (server is None or self.cast_manager.is_connected or
+                self._playback_channel is None or
+                (self._playback_server is not None and
+                 self._playback_server != server_key(server))):
+            return
+        self._subtitle_preference = normalize_subtitle_language(server.get('subtitle_language'))
+        self._subtitle_connection = server_connection_key(server)
+        self._subtitle_generation = self._play_generation
+        try:
+            self.player.set_subtitle_track(NO_TRACK)
+        except Exception as exc:
+            print(f"Debug: Subtitle reset failed: {type(exc).__name__}")
+
+    def _subtitle_live_server(self):
+        if (self._closing or self._subtitle_connection is None or
+                self._subtitle_generation != self._play_generation or
+                self._playback_channel is None or self.cast_manager.is_connected):
+            return None
+        server = self.current_server()
+        if server_connection_key(server) != self._subtitle_connection:
+            return None
+        return server
+
+    def _start_subtitle_default(self):
+        if (self._subtitle_preference is None or self._subtitle_manual_override
+                or self._subtitle_auto_applied):
+            return
+        self._apply_subtitle_default()
+        if (not self._subtitle_auto_applied and self._subtitle_attempts < 30
+                and self._subtitle_live_server() is not None
+                and not self._subtitle_manual_override):
+            self._subtitle_default_timer.start()
+
+    def _apply_subtitle_default(self):
+        """Bounded late-track discovery; never show an unrelated language."""
+        if (self._subtitle_preference is None or self._subtitle_manual_override
+                or self._subtitle_auto_applied or self._subtitle_live_server() is None):
+            self._subtitle_default_timer.stop()
+            return
+        self._subtitle_attempts += 1
+        try:
+            player = self.player
+            if player is not None and player.is_playing():
+                language = self._subtitle_preference
+                if not language:
+                    player.set_subtitle_track(NO_TRACK)
+                    self._subtitle_auto_applied = True
+                else:
+                    track_id = preferred_subtitle_track(player.subtitle_tracks(), language)
+                    if track_id is None:
+                        if player.subtitle_track() != NO_TRACK:
+                            player.set_subtitle_track(NO_TRACK)
+                    else:
+                        if player.subtitle_track() != track_id:
+                            player.set_subtitle_track(track_id)
+                        self._subtitle_auto_applied = True
+        except Exception as exc:
+            print(f"Debug: Default subtitle selection failed: {type(exc).__name__}")
+            self._subtitle_default_timer.stop()
+            return
+        if self._subtitle_auto_applied or self._subtitle_attempts >= 30:
+            self._subtitle_default_timer.stop()
+
+    def _choose_subtitle_track(self, track_id):
+        """Manual selection takes precedence; remember a language, not a track ID."""
+        try:
+            player = self.player
+            if player is None:
+                return
+            player.set_subtitle_track(track_id)
+            self._subtitle_manual_override = True
+            self._subtitle_default_timer.stop()
+            label = next((name for tid, name in player.subtitle_tracks() if tid == track_id), "")
+            notice = "Subtitles off" if track_id == NO_TRACK else f"Subtitles: {label or track_id}"
+            server = self._subtitle_live_server()
+            if (server is not None and player.is_playing() and not self._awaiting_playback
+                    and server.get('remember_subtitle_selection') is True):
+                language = '' if track_id == NO_TRACK else subtitle_track_language(label)
+                if language is None:
+                    notice += " (language unknown; server default unchanged)"
+                else:
+                    if normalize_subtitle_language(server.get('subtitle_language')) != language:
+                        server['subtitle_language'] = language
+                        self.save_config()
+                    self._subtitle_preference = language
+            self.statusbar.showMessage(notice)
+        except Exception as exc:
+            print(f"Debug: Subtitle choice failed: {type(exc).__name__}")
+            self.statusbar.showMessage("Could not change subtitles")
+
     def _on_playback_started(self, casting=False):
         if self._closing:
             return
@@ -6914,10 +7064,13 @@ class TVHeadendClient(QMainWindow):
         if channel is not None:
             self.statusbar.showMessage(f"Playing: {channel.name}")
             self._show_on_picture(f"{number_text(channel)}  {channel.name}" if channel.number else channel.name)
+        if not casting and not self.cast_manager.is_connected:
+            self._start_subtitle_default()
 
     def _on_playback_failed(self, casting=False):
         if self.cast_manager.is_connected and not casting:
             return
+        self._reset_subtitle_default()
         if not self._awaiting_playback and not self._playback_active:
             # Already stopped, for example by the server's reason; keep that message.
             return
@@ -7291,6 +7444,7 @@ class TVHeadendClient(QMainWindow):
             self.statusbar.showMessage(f"Casting {channel.name} to {name}")
 
     def _clear_cast_playback(self, message):
+        self._reset_subtitle_default()
         self._stream = None
         self._stop_start_watch()
         self._awaiting_playback = False
@@ -7714,7 +7868,7 @@ class TVHeadendClient(QMainWindow):
         tracks = player.subtitle_tracks() if player is not None else []
         current = player.subtitle_track() if tracks else NO_TRACK
         self._add_track_choices(subtitles, [(NO_TRACK, "Off")] + tracks, current,
-                                lambda track_id: self.player.set_subtitle_track(track_id))
+                                self._choose_subtitle_track)
         if not tracks:
             subtitles.actions()[0].setEnabled(False)
             subtitles.addAction("No Subtitles in This Channel").setEnabled(False)
@@ -7807,6 +7961,8 @@ class TVHeadendClient(QMainWindow):
         def apply_servers(servers):
             previous = self.server_combo.currentIndex()
             previous_key = server_connection_key(self.current_server())
+            previous_subtitles = normalize_subtitle_language(
+                (self.current_server() or {}).get('subtitle_language'))
             self.servers = ensure_builtin_server(
                 servers,
                 self.config['builtin_http_port'],
@@ -7829,8 +7985,17 @@ class TVHeadendClient(QMainWindow):
             self.server_combo.blockSignals(False)
             self.save_config()
             if server_connection_key(self.current_server()) != previous_key:
+                if hasattr(self, '_subtitle_default_timer'):
+                    self._reset_subtitle_default()
                 self.close_backend()
                 self.fetch_channels()
+            elif (getattr(self, '_subtitle_connection', None) is not None
+                  and self._subtitle_live_server() is not None
+                  and normalize_subtitle_language(
+                      (self.current_server() or {}).get('subtitle_language')) != previous_subtitles):
+                self._arm_subtitle_default()
+                if self._playback_active and not self._awaiting_playback:
+                    self._start_subtitle_default()
         dialog.applied.connect(apply_servers)
         dialog.exec()
     
@@ -7862,6 +8027,7 @@ class TVHeadendClient(QMainWindow):
         """
         print(f"Debug: Server changed to index {index}")
         if index >= 0:  # Valid index selected
+            self._reset_subtitle_default()
             print(f"Debug: Switching to server: {self.servers[index]['name']}")
             
             self.config['last_server'] = index
@@ -8285,6 +8451,7 @@ class TVHeadendClient(QMainWindow):
     def play_url(self, url):
         """Play media from URL"""
         try:
+            self._reset_subtitle_default()
             self._playback_channel = None
             self._stream = None
             self._show_playback_wait()
@@ -8557,7 +8724,8 @@ class TVHeadendClient(QMainWindow):
         self._play_generation += 1
         self._play_on_start = False
         self._playback_active = self._awaiting_playback = False
-        for name in ('hw_check_timer', 'hw_check_late_timer', '_now_next_timer', '_conversion_timer'):
+        for name in ('hw_check_timer', 'hw_check_late_timer', '_now_next_timer',
+                     '_conversion_timer', '_subtitle_default_timer'):
             timer = getattr(self, name, None)
             if timer is not None:
                 timer.stop()
@@ -10072,6 +10240,7 @@ class TVHeadendClient(QMainWindow):
                 channel = channel_data
             else:
                 channel = Channel.from_raw(channel_data)
+            self._reset_subtitle_default()
             self._play_generation += 1
             generation = self._play_generation
             self._playback_channel = channel
@@ -10137,10 +10306,12 @@ class TVHeadendClient(QMainWindow):
                         'scrambled': '', 'failed_at': None}
         self._show_playback_wait()
         self._mark_playing_channel(scroll=scroll)
+        self._arm_subtitle_default()
         self.player.play(stream_url)
         self.statusbar.showMessage(f"Starting: {channel.name}")
 
     def _playback_start_failed(self, error):
+        self._reset_subtitle_default()
         print(f"Debug: Error in play_channel: {error}")
         if self._awaiting_playback:
             self._awaiting_playback = False

@@ -449,3 +449,48 @@ def test_programme_import_batch_sends_one_change_notification():
     assert layouts == []
     assert all(model.channel_at(i).raw['eventId'] == i + 10_000 for i in range(2_000))
     view.close()
+
+
+def test_restored_embossed_channel_logo_keeps_transparent_background_and_artwork():
+    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+    from PyQt6.QtCore import QRect, Qt
+    from PyQt6.QtGui import QColor, QIcon, QPainter, QPalette, QPixmap
+    from PyQt6.QtWidgets import QApplication
+    from tvhplayer.channel_view import ChannelTableModel, LOGO_SIZE, COL_NAME, padded_pixmap
+    from tvhplayer.core.models import Channel
+    app = QApplication.instance() or QApplication([])
+    original_palette = app.palette()
+    image = QPixmap(LOGO_SIZE)
+    image.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(image)
+    painter.fillRect(QRect(21, 10, 14, 12), QColor('white'))
+    painter.end()
+    original_key = image.cacheKey()
+    original = image.toImage()
+    model = ChannelTableModel()
+    model.set_channels([Channel(uuid='one', name='One'), Channel(uuid='two', name='Two')],
+                       ['logo', ''])
+    placeholder = QIcon(padded_pixmap())
+    model.set_logos(True, {'logo': image}, placeholder)
+    index = model.index(0, COL_NAME)
+    try:
+        dark = QPalette(original_palette)
+        dark.setColor(QPalette.ColorRole.Base, QColor('black'))
+        app.setPalette(dark)
+        icon = index.data(Qt.ItemDataRole.DecorationRole)
+        key = icon.cacheKey()
+        rendered = icon.pixmap(LOGO_SIZE).toImage()
+        assert rendered.pixelColor(0, 0).alpha() == 0
+        assert rendered.pixelColor(28, 16) == QColor('white')
+        assert any(rendered.pixelColor(x, 16).alpha() > 0 for x in range(18, 23))
+        assert index.data(Qt.ItemDataRole.DecorationRole).cacheKey() == key
+        light = QPalette(original_palette)
+        light.setColor(QPalette.ColorRole.Base, QColor('white'))
+        app.setPalette(light)
+        light_icon = index.data(Qt.ItemDataRole.DecorationRole)
+        assert light_icon.cacheKey() != key
+        assert light_icon.pixmap(LOGO_SIZE).toImage().pixelColor(0, 0).alpha() == 0
+        assert image.cacheKey() == original_key
+        assert image.toImage() == original
+    finally:
+        app.setPalette(original_palette)
