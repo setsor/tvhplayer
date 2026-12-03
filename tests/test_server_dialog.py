@@ -585,7 +585,7 @@ def test_restored_server_subtitle_preferences_are_independent_drafts(ui):
         dialog.load_servers([first, second, builtin])
         assert dialog.subtitle_language_combo.currentData() == 'ron'
         assert dialog.remember_subtitle_checkbox.isChecked()
-        result = {'phase': 'done', 'ok': True, 'ms': 1}
+        result = {'phase': 'done', 'ok': True, 'ms': 1, 'error': '', 'token': 1}
         dialog.test_results[id(dialog.servers[0])] = result
         dialog.subtitle_language_combo.setCurrentIndex(dialog.subtitle_language_combo.findData('eng'))
         assert dialog.test_results[id(dialog.servers[0])] is result
